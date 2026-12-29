@@ -8,6 +8,7 @@ async function rest(uid,method,url,body){
  const c=await pool.connect();try{await c.query('begin');await c.query("select set_config('request.uid',$1,true)",[uid]);await c.query('set local role authenticated');
   const p=url.pathname.slice(9),s=url.searchParams;let out=null;
   if(p.startsWith('rpc/')){const f=p.slice(4),k=Object.keys(body);const x=await c.query(`select * from ${f}(${k.map((q,i)=>q+'=>$'+(i+1)).join(',')})`,k.map(q=>body[q]));out=f==='send_handoff'?x.rows:x.rows[0][f]}
+  else if(method==='DELETE'){await c.query('delete from friends where user_id=$1 and friend_id=$2',[s.get('user_id').slice(3),s.get('friend_id').slice(3)])}
   else if(method==='POST'){for(const b of body){const k=Object.keys(b);await c.query(`insert into ${p}(${k}) values(${k.map((_,i)=>'$'+(i+1))}) on conflict(${s.get('on_conflict')}) do update set ${k.map(q=>q+'=excluded.'+q)}`,k.map(q=>b[q]))}}
   else{let sql=`select ${s.get('select')} from ${p}`,a=[];const g=s.get('updated_at');g&&(sql+=' where updated_at>=$1',a.push(g.slice(4)));s.get('order')&&(sql+=' order by '+s.get('order').replace(/\./g,' '));s.get('limit')&&(sql+=' limit '+s.get('limit'));s.get('offset')&&(sql+=' offset '+s.get('offset'));out=(await c.query(sql,a)).rows}
   await c.query('commit');return[200,out]}catch(e){await c.query('rollback');return[e.code==='42501'?403:400,{code:e.code,message:e.message}]}finally{c.release()}}
@@ -94,5 +95,22 @@ let n=0,bad=0;const ok=(v,m)=>{n++;v||bad++;console.log((v?'ok   ':'FAIL ')+m)};
  await b.p.click('[data-cl=out]');await b.p.click('[data-cl=out]');await b.p.waitForTimeout(1200);ok((await b.w()).items.length===0,'после выхода дел на телефоне нет');
  b.k='c';await b.login();ok((await b.w()).items.length===0,'другой аккаунт не видит чужих дел');ok((await db('select * from items where user_id=$1',[U('c')])).length===0,'и в базе их нет');
  ok(await b.p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'нет горизонтальной прокрутки');
+  // приглашение: одна ссылка, несколько друзей
+ for(const x of [a,a2,b,c])await x.cx.close();
+ await pool.query("delete from friends;delete from private.handoff_links;delete from handoffs;delete from items;delete from prefs");
+ const h=await phone('a',seed);await h.login();await h.nav('rita');ok((await h.view()).includes('Пригласить друга'),'есть кнопка приглашения');
+ await h.p.evaluate(()=>{navigator.share=async o=>{window.sh=o}});await h.p.click('[data-cl=invite]');const link=await h.p.evaluate(()=>window.sh.url),ih=link.slice(link.indexOf('#'));ok(/#f=[0-9a-f]{32}$/.test(link),'ссылка уходит в «Поделиться»');
+ const f1=await phone('b');await f1.open(ih);ok((await f1.view()).includes('Тебя зовут в друзья'),'без входа: приглашение понятно');await f1.p.screenshot({path:'/tmp/t/inv1.png'});await f1.login();
+ ok((await f1.view()).includes('Alex')&&(await f1.toast()).includes('Alex теперь'),'друг видит пригласившего');
+ const f2=await phone('c');await f2.login();await f2.open('?x=1'+ih);await f2.p.waitForTimeout(900);ok((await f2.view()).includes('Alex'),'та же ссылка сработала для второго');
+ await h.sync();ok((await h.view()).includes('Maksym')&&(await h.view()).includes('Оля'),'оба друга в списке');await h.p.screenshot({path:'/tmp/t/inv2.png',fullPage:true});
+ ok(!(await f1.view()).includes('Оля'),'друзья не видят друг друга');ok(!JSON.stringify(await f1.w()).includes('Старое дело')&&(await rest(U('b'),'GET',new URL('http://x/rest/v1/items?select=*')))[1].every(q=>q.user_id===U('b')),'чужие дела не видны');
+ await h.open(ih);await h.p.waitForTimeout(900);ok((await h.toast()).includes('твоя ссылка'),'своя ссылка безвредна');
+ await h.nav('day');await h.add('Передай Оле купить цветы завтра в 10');await h.save();await h.p.waitForTimeout(700);await f2.sync();await f2.nav('inbox');ok(/цветы/i.test(await f2.view()),'передача приглашённому другу');
+ await h.nav('rita');await h.p.click('[data-cl=fresh]');await h.p.click('[data-cl=fresh]');await h.p.waitForTimeout(700);
+ await f1.p.click('[data-cl=unf]');await f1.p.click('[data-cl=unf]');await f1.p.waitForTimeout(600);ok(!(await f1.view()).includes('Alex'),'друга можно убрать');
+ await f1.open('?y=1'+ih);await f1.p.waitForTimeout(900);ok((await f1.toast()).includes('больше не работает'),'старая ссылка отключена');ok((await h.view()).includes('Оля'),'друзья после новой ссылки на месте');
+ await h.add('Передай Максиму полить цветы завтра в 9');await h.save();await h.p.waitForTimeout(700);ok((await h.toast()).includes('нет среди друзей'),'кто убрал тебя, тому не передать');
+ const an=await pool.connect();await an.query('begin;set local role anon');let den=false;try{await an.query('select open_invite($1)',[ih.slice(3)])}catch(e){den=e.code==='42501'}await an.query('rollback');an.release();ok(den,'без входа функция закрыта');
  console.log(n-bad+' из '+n);await br.close();process.exit(bad?1:0)
 })().catch(e=>{console.log('CRASH',e.message.slice(0,600));process.exit(1)});

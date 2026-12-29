@@ -12,6 +12,7 @@ alter table profiles enable row level security; alter table friends enable row l
 create policy a on profiles for select to authenticated using (id=auth.uid() or exists(select 1 from friends f where f.user_id=auth.uid() and f.friend_id=profiles.id) or exists(select 1 from handoffs h where (h.from_user=auth.uid() and h.to_user=profiles.id) or (h.to_user=auth.uid() and h.from_user=profiles.id)));
 create policy a on handoffs for select to authenticated using (from_user=auth.uid() or to_user=auth.uid());
 create policy a on friends for select to authenticated using (user_id=auth.uid());
+create policy d on friends for delete to authenticated using (user_id=auth.uid()); grant delete on friends to authenticated;
 create policy a on items to authenticated using (user_id=auth.uid()) with check (user_id=auth.uid());
 create policy a on prefs to authenticated using (user_id=auth.uid()) with check (user_id=auth.uid());
 grant select on profiles,friends,handoffs to authenticated; grant select,insert,update,delete on items,prefs to authenticated;
